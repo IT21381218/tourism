@@ -939,7 +939,10 @@ function JourneyPlanner({
                 ))}
               </div>
               {details.vehicle && <p className="capacity-warning">{ja ? '乗車定員、荷物容量、車両の空き状況は事業者の確認が必要です。' : 'Passenger capacity, luggage capacity and vehicle availability require operator confirmation.'}</p>}
-              <label className="planner-requirements">{ja ? 'その他のご要望' : 'Additional requirements'}<textarea rows="3" value={details.requirements} onChange={(event) => updateDetail('requirements', event.target.value)} /></label>
+              <details className="planner-optional">
+                <summary>{ja ? 'その他のご要望' : 'Additional requirements (optional)'}</summary>
+                <label className="planner-requirements">{ja ? 'ご要望を入力' : 'Tell us what you need'}<textarea rows="2" value={details.requirements} onChange={(event) => updateDetail('requirements', event.target.value)} /></label>
+              </details>
             </div>
           )}
 
@@ -986,23 +989,36 @@ function JourneyPlanner({
               <Link className="button button-dark" to="/contact">{ja ? 'お問い合わせフォームへ' : 'Continue to inquiry form'}<span aria-hidden="true">→</span></Link>
             </div>
           )}
+
+          <div className="planner-side-summary" aria-live="polite">
+            <div className="planner-side-summary-heading">
+              <span>{ja ? 'あなたの旅' : 'YOUR JOURNEY'}</span>
+              <strong>{String(selectedCount).padStart(2, '0')} {ja ? 'か所' : selectedCount === 1 ? 'place' : 'places'}</strong>
+            </div>
+            <p>{selected.length
+              ? selected.map((item) => ja ? item.nameJa : item.name).join(' → ')
+              : ja ? '地図から最初の訪問地を追加してください。' : 'Add your first stop from the map.'}</p>
+            {(details.arrival || details.departure) && (
+              <small>{details.arrival || '—'} → {details.departure || '—'}</small>
+            )}
+          </div>
+
+          {step < 4 && (
+            <div className="planner-persistent-action">
+              {step > 0 && <button type="button" className="planner-back-button" onClick={() => setStep(step - 1)}>{ja ? '戻る' : 'Back'}</button>}
+              <button
+                type="button"
+                className="button button-dark"
+                disabled={(step === 0 || step === 1) && selected.length === 0}
+                onClick={() => setStep(Math.min(step + 1, 4))}
+              >
+                {step === 3 ? (ja ? 'お問い合わせへ' : 'Continue to inquiry') : (ja ? '次へ' : 'Next')}
+                <span aria-hidden="true">→</span>
+              </button>
+            </div>
+          )}
         </aside>
       </div>
-
-      {step < 4 && (
-        <div className="planner-persistent-action">
-          {step > 0 && <button type="button" className="planner-back-button" onClick={() => setStep(step - 1)}>{ja ? '戻る' : 'Back'}</button>}
-          <button
-            type="button"
-            className="button button-dark"
-            disabled={(step === 0 || step === 1) && selected.length === 0}
-            onClick={() => setStep(Math.min(step + 1, 4))}
-          >
-            {step === 3 ? (ja ? 'お問い合わせへ' : 'Continue to inquiry') : (ja ? '次へ' : 'Next')}
-            <span aria-hidden="true">→</span>
-          </button>
-        </div>
-      )}
     </section>
   );
 }
@@ -1022,11 +1038,14 @@ function DestinationPanel({ active, ja, selected, onToggle, onSelectDestination 
         </dl>
         <button type="button" className="button button-dark" onClick={onToggle}>{selected ? (ja ? '旅程から削除' : 'Remove from journey') : (ja ? '旅程に追加' : 'Add to my journey')}</button>
       </div>
-      <div className="destination-jump">
-        {journeyDestinations.map((item) => (
-          <button type="button" key={item.id} className={item.id === active.id ? 'is-active' : ''} onClick={() => onSelectDestination(item.id)}>{ja ? item.nameJa : item.name}</button>
-        ))}
-      </div>
+      <label className="destination-jump">
+        <span>{ja ? '別の場所を見る' : 'Explore another place'}</span>
+        <select value={active.id} onChange={(event) => onSelectDestination(event.target.value)}>
+          {journeyDestinations.map((item) => (
+            <option value={item.id} key={item.id}>{ja ? item.nameJa : item.name}</option>
+          ))}
+        </select>
+      </label>
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import App from './App';
 
@@ -28,6 +28,17 @@ test('opens a sample tour itinerary dialog', () => {
   fireEvent.click(screen.getAllByRole('button', { name: /View journey/ })[0]);
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   expect(screen.getByText('A possible rhythm')).toBeInTheDocument();
+});
+
+test('planner destination picker and journey summary stay in the side panel', () => {
+  renderApp('/planner');
+  const sidePanel = screen.getByRole('complementary');
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Explore another place' }), { target: { value: 'galle' } });
+
+  expect(within(sidePanel).getByRole('heading', { name: 'Galle' })).toBeInTheDocument();
+  expect(within(sidePanel).getByText('00 places')).toBeInTheDocument();
+  expect(within(sidePanel).getByRole('button', { name: 'Next' })).toBeDisabled();
 });
 
 test('validates, reviews, and completes the inquiry preview without transmitting data', () => {
