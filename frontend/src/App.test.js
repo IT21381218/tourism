@@ -1,9 +1,20 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import App from './App';
 
+const renderApp = (path = '/') => {
+  window.history.pushState({}, '', path);
+  return render(<MemoryRouter><App /></MemoryRouter>);
+};
+
 test('renders the bilingual travel homepage and changes to Japanese', () => {
-  render(<App />);
+  renderApp();
   expect(screen.getByRole('heading', { name: /Discover Sri Lanka,/ })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: /One Island\./ })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: /Small island\./ })).toBeInTheDocument();
+  expect(screen.getAllByRole('link', { name: 'Our Story' })[0]).toHaveAttribute('href', '/about');
+  expect(document.querySelector('.header-cta')).toHaveAttribute('href', '/planner');
+  expect(screen.queryByRole('heading', { name: /A first idea for your journey/ })).not.toBeInTheDocument();
   expect(document.querySelector('.cursor-grid__canvas')).not.toBeInTheDocument();
 
   fireEvent.click(screen.getAllByRole('button', { name: '日本語' })[0]);
@@ -13,14 +24,14 @@ test('renders the bilingual travel homepage and changes to Japanese', () => {
 });
 
 test('opens a sample tour itinerary dialog', () => {
-  render(<App />);
+  renderApp('/tours');
   fireEvent.click(screen.getAllByRole('button', { name: /View journey/ })[0]);
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   expect(screen.getByText('A possible rhythm')).toBeInTheDocument();
 });
 
 test('validates, reviews, and completes the inquiry preview without transmitting data', () => {
-  render(<App />);
+  renderApp('/contact');
   fireEvent.click(screen.getAllByRole('link', { name: /Plan your journey/i })[0]);
 
   fireEvent.click(screen.getByRole('button', { name: /Continue/ }));

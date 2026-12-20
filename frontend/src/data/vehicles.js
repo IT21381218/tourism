@@ -1,0 +1,6 @@
+export const vehicles = [
+  { id: 'sedan', name: 'Private Sedan', nameJa: 'プライベートセダン', capacity: null, luggage: null, description: 'Passenger capacity and luggage allowance must be confirmed by the operator.', descriptionJa: '乗車定員と荷物容量は運行事業者にご確認ください。', availability: 'To be confirmed', availabilityJa: '要確認', image: null },
+  { id: 'luxury-vans', name: 'Luxury Van', nameJa: 'ラグジュアリーバン', capacity: null, luggage: null, description: 'Passenger capacity and luggage allowance must be confirmed by the operator.', descriptionJa: '乗車定員と荷物容量は運行事業者にご確認ください。', availability: 'To be confirmed', availabilityJa: '要確認', image: null },
+  { id: 'tourist-van', name: 'Premium Tourist Van', nameJa: 'プレミアム観光バン', capacity: null, luggage: null, description: 'Passenger capacity and luggage allowance must be confirmed by the operator.', descriptionJa: '乗車定員と荷物容量は運行事業者にご確認ください。', availability: 'To be confirmed', availabilityJa: '要確認', image: null },
+  { id: 'coach', name: 'Mini Coach', nameJa: 'ミニコーチ', capacity: null, luggage: null, description: 'Passenger capacity and luggage allowance must be confirmed by the operator.', descriptionJa: '乗車定員と荷物容量は運行事業者にご確認ください。', availability: 'To be confirmed', availabilityJa: '要確認', image: null },
+];
