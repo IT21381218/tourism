@@ -1061,13 +1061,18 @@ width: 100%;
 
 .site-header,
 .site-header.is-scrolled {
+position: fixed;
+top: 0;
+right: 0;
+left: 0;
 transition: height .3s, color .3s, background .3s, box-shadow .3s, transform .28s ease;
 }
 .site-header.is-hidden { transform: translateY(calc(-100% - 8px)); }
 .site-header.home-is-top {
-background: #263b32;
+background: transparent;
 color: #fff;
-box-shadow: 0 1px 0 rgba(255,255,255,.13), 0 5px 20px rgba(13, 24, 17, .12);
+box-shadow: none;
+backdrop-filter: none;
 }
 .site-header.home-is-top .wordmark { color: white; }
 .site-header.home-is-top .wordmark-mark { color: #d3c09d; }
@@ -1092,18 +1097,40 @@ color: #263b32;
 .site-header.menu-is-open .language-switch button,
 .site-header.menu-is-open .menu-toggle { color: var(--ink); }
 .site-header.menu-is-open .wordmark-mark { color: var(--earth); }
+.route-page { padding-top: 78px; }
+.route-page[data-page="home"] { padding-top: 0; }
+.route-page[data-page="planner"] { padding-top: 78px; }
 .route-page > .section-wrap:not(.journey-planner) {
 padding-top: clamp(52px, 6vw, 86px);
 padding-bottom: clamp(52px, 6vw, 86px);
 }
-.hero { min-height: calc(100svh - 78px); }
+.hero { min-height: 100svh; }
+.hero-grid {
+display: flex;
+align-items: center;
+padding-top: 0;
+padding-bottom: 18px;
+}
+.hero-content { margin: 0 0 18px 8vw; }
+.hero-caption { right: 12.5vw; left: 8vw; }
+.journey-planner { padding-top: 34px; }
 .hero-image { background-position: center calc(54% + var(--home-parallax, 0px)); }
 
 @media (max-width: 860px) {
-.hero { min-height: calc(100svh - 70px); }
+.route-page { padding-top: 70px; }
+.route-page[data-page="planner"] { padding-top: 70px; }
+.hero-grid { padding-top: 0; }
+.hero-content { margin-left: 6vw; }
+.hero-caption { right: 9vw; left: 6vw; }
+.hero { min-height: 100svh; }
 }
 @media (max-width: 600px) {
-.hero { min-height: calc(100svh - 66px); }
+.route-page { padding-top: 66px; }
+.route-page[data-page="planner"] { padding-top: 66px; }
+.hero-grid { padding-top: 0; }
+.hero-content { margin: 0 23px 18px; }
+.hero-caption { right: 22px; left: 22px; }
+.hero { min-height: 100svh; }
 }
 
 @media (max-width: 860px) {
