@@ -248,8 +248,7 @@ function App() {
     <div className="site-shell">
       <header className={`site-header ${scrolled ? 'is-scrolled' : ''} ${page === 'home' && !scrolled ? 'home-is-top' : ''} ${navHidden && !menuOpen ? 'is-hidden' : ''} ${menuOpen ? 'menu-is-open' : ''}`}>
         <Link className="wordmark" to="/" onClick={() => setMenuOpen(false)} aria-label={`${business.brand} home`}>
-          <span className="wordmark-mark"><Icon name="leaf" size={22} /></span>
-          <span>{business.brand}<small>{t.brandLine}</small></span>
+          <img src={`${process.env.PUBLIC_URL}/Logo.png`} alt={business.brand} />
         </Link>
         <nav className={`main-nav ${menuOpen ? 'is-open' : ''}`} aria-label={t.navLabel}>
           {nav.map(([id, label]) => (
@@ -646,7 +645,7 @@ function App() {
 
       <footer className="site-footer">
         <div className="footer-main">
-          <Link className="wordmark footer-wordmark" to="/"><span className="wordmark-mark"><Icon name="leaf" size={22} /></span><span>{business.brand}<small>{t.brandLine}</small></span></Link>
+          <Link className="wordmark footer-wordmark" to="/"><img src={`${process.env.PUBLIC_URL}/Logo.png`} alt={business.brand} /></Link>
           <p>{t.footer.message}</p>
           <div className="footer-nav">{nav.slice(0, 4).map(([id, label]) => <Link to={`/${id}`} key={id}>{label}</Link>)}</div>
           <Link className="footer-top" to="/">{t.footer.backToTop}<span>↑</span></Link>

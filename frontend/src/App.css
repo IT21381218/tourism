@@ -47,6 +47,7 @@ h2 em { color: var(--earth); font-weight: 400; }
 .site-header { position: absolute; z-index: 20; top: 0; left: 0; display: flex; width: 100%; height: 92px; align-items: center; justify-content: space-between; padding: 0 5vw; color: white; transition: height .3s, color .3s, background .3s, box-shadow .3s; }
 .site-header.is-scrolled { position: fixed; height: 76px; background: rgba(250,249,246,.94); color: var(--ink); box-shadow: 0 1px 0 rgba(48,49,45,.07); backdrop-filter: blur(14px); }
 .wordmark { display: inline-flex; align-items: center; gap: 10px; flex-shrink: 0; font-family: var(--serif); font-size: 23px; letter-spacing: -.03em; line-height: .9; }
+.wordmark img { display: block; width: 154px; height: auto; }
 .wordmark-mark { display: grid; width: 35px; height: 35px; place-items: center; border: 1px solid currentColor; border-radius: 50%; color: var(--earth); }
 .wordmark small { display: block; margin-top: 7px; font-family: var(--sans); font-size: 7px; font-weight: 500; letter-spacing: .18em; }
 .main-nav { display: flex; align-items: center; gap: clamp(14px, 2vw, 31px); margin: 0 20px; }
@@ -474,6 +475,7 @@ h2 em { color: var(--earth); font-weight: 400; }
   .site-header { height: 70px; padding: 0 18px; }
   .site-header.is-scrolled { height: 64px; }
   .wordmark { font-size: 21px; }
+  .wordmark img { width: 132px; }
   .wordmark-mark { width: 31px; height: 31px; }
   .header-actions { margin-right: 11px; }
   .header-actions .language-switch { gap: 5px; font-size: 8px; }

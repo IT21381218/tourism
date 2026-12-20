@@ -1,6 +1,6 @@
 const english = {
   brandLine: 'PRIVATE JOURNEYS · SRI LANKA',
-  seo: { title: 'Discover Ceylon — Private Journeys in Sri Lanka', description: 'Discover Sri Lanka through local eyes with private, personalized journeys planned by a local travel partner.' },
+  seo: { title: 'Mithura — Private Journeys in Sri Lanka', description: 'Discover Sri Lanka through local eyes with private, personalized journeys planned by a local travel partner.' },
   navLabel: 'Main navigation',
   nav: { about: 'Our Story', destinations: 'Destinations', tours: 'Private Tours', experiences: 'Experiences', journal: 'Travel Notes', gallery: 'Gallery', contact: 'Contact' },
   planJourney: 'Plan your journey',
@@ -72,7 +72,7 @@ const english = {
 
 const japanese = {
   brandLine: 'スリランカのプライベートな旅',
-  seo: { title: 'Discover Ceylon — スリランカのプライベートツアー', description: 'スリランカ現地の旅のパートナーと、自分たちのペースで巡るプライベートな旅をご提案します。' },
+  seo: { title: 'Mithura — スリランカのプライベートツアー', description: 'スリランカ現地の旅のパートナーと、自分たちのペースで巡るプライベートな旅をご提案します。' },
   navLabel: 'メインナビゲーション',
   nav: { about: '私たちについて', destinations: '観光地', tours: 'プライベートツアー', experiences: '体験', journal: '旅の読みもの', gallery: 'ギャラリー', contact: 'お問い合わせ' },
   planJourney: '旅のプランを相談する',

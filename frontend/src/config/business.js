@@ -1,5 +1,5 @@
 export const business = {
-  brand: 'Discover Ceylon',
+  brand: 'Mithura',
   location: 'Sri Lanka',
   email: 'EMAIL ADDRESS TO BE CONFIRMED',
   whatsappNumber: '',
