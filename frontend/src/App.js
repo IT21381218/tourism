@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -9,9 +9,44 @@ import { destinations, experiences, galleryImages, tours } from './data/content'
 import { airport, journeyDestinations } from './data/journeyDestinations';
 import { vehicles } from './data/vehicles';
 import { copy } from './i18n/translations';
+import { buildInquiryTemplateParams, sendJourneyInquiry } from './services/emailjs';
 
 const imageUrl = (id, width = 1200) =>
   `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`;
+
+const getErrorMessage = (error) => {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object') {
+    if ('text' in error && typeof error.text === 'string') return error.text;
+    if ('message' in error && typeof error.message === 'string') return error.message;
+  }
+  return '';
+};
+
+const hasValidJourneyDetails = (details) => {
+  if (!details) return false;
+  const adults = Number(details.adults);
+  const children = Number(details.children);
+  const infants = Number(details.infants);
+  const hasValue = (value) => value !== undefined && value !== null && String(value).trim() !== '';
+
+  return Boolean(details.arrival && details.departure && details.departure >= details.arrival)
+    && [details.adults, details.children, details.infants].every(hasValue)
+    && Number.isInteger(adults) && adults >= 1 && adults <= 30
+    && Number.isInteger(children) && children >= 0 && children <= 30
+    && Number.isInteger(infants) && infants >= 0 && infants <= 30
+    && vehicles.some((vehicle) => vehicle.id === details.vehicle)
+    && Boolean(details.style);
+};
+
+const formatJourneyDuration = (minutes, language) => {
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = Math.round(minutes % 60);
+  if (!hours) return language === 'ja' ? `${remainingMinutes}分` : `${remainingMinutes} min`;
+  if (language === 'ja') return `${hours}時間${remainingMinutes ? `${remainingMinutes}分` : ''}`;
+  return `${hours} hr${remainingMinutes ? ` ${remainingMinutes} min` : ''}`;
+};
 
 function Icon({ name, size = 20 }) {
   const paths = {
@@ -21,6 +56,8 @@ function Icon({ name, size = 20 }) {
     pin: <><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="2.5" /></>,
     leaf: <><path d="M20 4c-9 0-15 4-15 11a5 5 0 0 0 5 5c7 0 11-6 10-16Z" /><path d="M4 21c3-5 7-8 12-11" /></>,
     compass: <><circle cx="12" cy="12" r="9" /><path d="m15.7 8.3-2.1 5.3-5.3 2.1 2.1-5.3 5.3-2.1Z" /></>,
+    check: <path d="m5 12 4 4L19 6" />,
+    warning: <><path d="M12 3 2.8 19h18.4L12 3Z" /><path d="M12 9v4" /><path d="M12 16h.01" /></>,
   };
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -44,9 +81,13 @@ function App() {
   const [validationRequested, setValidationRequested] = useState(false);
   const [step, setStep] = useState(0);
   const [submitted, setSubmitted] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [submissionError, setSubmissionError] = useState('');
+  const submissionLock = useRef(false);
   const [selectedJourney, setSelectedJourney] = useState([]);
   const [activeDestination, setActiveDestination] = useState(journeyDestinations[0].id);
   const [plannerStep, setPlannerStep] = useState(0);
+  const [journeyHydrated, setJourneyHydrated] = useState(false);
   const [routeSegments, setRouteSegments] = useState([]);
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState('');
@@ -56,7 +97,7 @@ function App() {
     vehicle: '', style: '', requirements: '',
   });
   const [form, setForm] = useState({
-    name: '', email: '', country: '', language: 'en', arrival: '', departure: '',
+    name: '', email: '', phone: '', nationality: '', country: '', language: 'en', arrival: '', departure: '',
     flexible: false, adults: '2', children: '0', interests: [], style: '',
     destinations: '', accommodation: '', budget: '', message: '',
   });
@@ -70,8 +111,16 @@ function App() {
     ['journal', t.nav.journal],
     ['gallery', t.nav.gallery],
     ['planner', language === 'ja' ? '旅程を作る' : 'Plan your journey'],
-    ['contact', t.nav.contact],
   ];
+  const plannedDestinations = selectedJourney
+    .map((id) => journeyDestinations.find((destination) => destination.id === id))
+    .filter(Boolean);
+  const isCompleteJourneyPlan = journeyHydrated
+    && plannedDestinations.length > 0
+    && hasValidJourneyDetails(plannerDetails);
+  const plannedVehicle = vehicles.find((vehicle) => vehicle.id === plannerDetails.vehicle);
+  const plannedDistance = routeSegments.reduce((sum, segment) => sum + segment.distanceKm, 0);
+  const plannedDrivingMinutes = routeSegments.reduce((sum, segment) => sum + segment.durationMinutes, 0);
 
   useEffect(() => {
     let previousScrollY = window.scrollY;
@@ -125,16 +174,19 @@ function App() {
       }
     } catch (_) {
       localStorage.removeItem('discover-ceylon-journey');
+    } finally {
+      setJourneyHydrated(true);
     }
   }, []);
 
   useEffect(() => {
+    if (!journeyHydrated) return;
     localStorage.setItem('discover-ceylon-journey', JSON.stringify({
       selected: selectedJourney,
       details: plannerDetails,
       step: plannerStep,
     }));
-  }, [selectedJourney, plannerDetails, plannerStep]);
+  }, [journeyHydrated, selectedJourney, plannerDetails, plannerStep]);
 
   useEffect(() => {
     const selectedNames = selectedJourney
@@ -147,6 +199,7 @@ function App() {
       arrival: plannerDetails.arrival || current.arrival,
       departure: plannerDetails.departure || current.departure,
       adults: plannerDetails.adults || current.adults,
+      children: plannerDetails.children || current.children,
       destinations: selectedNames || current.destinations,
       message: plannerDetails.requirements || current.message,
     }));
@@ -223,10 +276,17 @@ function App() {
         : [...current.interests, interest],
     }));
   };
+  const hasValidTravelerCounts = () => {
+    const adults = Number(form.adults);
+    const children = Number(form.children);
+    return Boolean(form.adults.trim() && form.children.trim())
+      && Number.isInteger(adults) && adults >= 1 && adults <= 30
+      && Number.isInteger(children) && children >= 0 && children <= 30;
+  };
   const validateStep = () => {
     if (step === 0) return Boolean(form.name.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email));
     if (step === 1) return form.flexible || Boolean(form.arrival && form.departure && form.departure >= form.arrival);
-    if (step === 2) return Number(form.adults) > 0 && Number(form.children) >= 0;
+    if (step === 2) return hasValidTravelerCounts();
     if (step === 4) return Boolean(form.style);
     return true;
   };
@@ -242,6 +302,46 @@ function App() {
   const changeLanguage = (nextLanguage) => {
     setLanguage(nextLanguage);
     updateForm('language', nextLanguage);
+  };
+  const submitInquiry = async (event) => {
+    event.preventDefault();
+    if (submissionLock.current) return;
+
+    const invalidStep = !form.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)
+      ? 0
+      : !form.flexible && (!form.arrival || !form.departure || form.departure < form.arrival)
+        ? 1
+        : !hasValidTravelerCounts()
+          ? 2
+          : !form.style ? 4 : -1;
+    if (invalidStep >= 0) {
+      setStep(invalidStep);
+      setValidationRequested(true);
+      return;
+    }
+
+    submissionLock.current = true;
+    setIsSending(true);
+    setSubmissionError('');
+    try {
+      const templateParams = buildInquiryTemplateParams({
+        form,
+        plannerDetails,
+        destinations: selectedJourney
+          .map((id) => journeyDestinations.find((destination) => destination.id === id))
+          .filter(Boolean),
+        routeSegments,
+        language: form.language,
+      });
+      await sendJourneyInquiry(templateParams);
+      setSubmitted(true);
+    } catch (error) {
+      console.error('Journey inquiry email failed:', error);
+      setSubmissionError(getErrorMessage(error));
+    } finally {
+      submissionLock.current = false;
+      setIsSending(false);
+    }
   };
 
   return (
@@ -395,7 +495,7 @@ function App() {
           </div>
           <div className="destination-grid">
             {destinations.map((destination, index) => (
-              <Link className={`destination-card destination-card-${index + 1}`} to="/contact" key={destination.id}>
+              <Link className={`destination-card destination-card-${index + 1}`} to="/planner" key={destination.id}>
                 <img src={imageUrl(destination.image, 900)} alt={t.destinationCards[destination.id].alt} loading="lazy" />
                 <span className="destination-shade" />
                 <span className="destination-index">0{index + 1}</span>
@@ -434,7 +534,7 @@ function App() {
                     <div className="tour-tags">{details.tags.map((tag) => <span key={tag}>{tag}</span>)}</div>
                     <div className="tour-links">
                       <button className="text-link" onClick={() => setActiveTour(tour.id)}>{t.tours.viewJourney}<Icon name="arrow" size={16} /></button>
-                      <Link to="/contact">{t.tours.requestQuote}</Link>
+                      <Link to="/planner">{t.tours.requestQuote}</Link>
                     </div>
                   </div>
                 </article>
@@ -455,7 +555,7 @@ function App() {
             <ul className="private-list">
               {t.privateTour.benefits.map((benefit, index) => <li key={benefit}><span>0{index + 1}</span>{benefit}</li>)}
             </ul>
-            <Link className="text-link text-link-light" to="/contact">{t.privateTour.link}<Icon name="arrow" size={17} /></Link>
+            <Link className="text-link text-link-light" to="/planner">{t.privateTour.link}<Icon name="arrow" size={17} /></Link>
           </div>
         </section>
         )}
@@ -468,7 +568,7 @@ function App() {
           </div>
           <div className="experience-grid">
             {experiences.map((experience, index) => (
-              <Link className="experience-card" to="/contact" key={experience.id}>
+              <Link className="experience-card" to="/planner" key={experience.id}>
                 <img src={imageUrl(experience.image, 850)} alt={t.experienceCards[experience.id].alt} loading="lazy" />
                 <span className="experience-overlay" />
                 <span className="experience-index">0{index + 1}</span>
@@ -509,7 +609,7 @@ function App() {
             <h2>{t.host.titleOne}<br /><em>{t.host.titleTwo}</em></h2>
             <p>{t.host.description}</p>
             <p>{t.host.disclaimer}</p>
-            <Link className="text-link" to="/contact">{t.host.link}<Icon name="arrow" size={17} /></Link>
+            <Link className="text-link" to="/planner">{t.host.link}<Icon name="arrow" size={17} /></Link>
           </div>
         </section>
         )}
@@ -530,7 +630,7 @@ function App() {
           </div>
           <div className="journal-grid">
             {t.journal.articles.map((article, index) => (
-              <Link className="journal-card" to="/contact" key={article.title}>
+              <Link className="journal-card" to="/planner" key={article.title}>
                 <div className={`journal-image journal-image-${index + 1}`}><img src={imageUrl(['photo-1516026672322-bc52d61a55d5', 'photo-1500530855697-b586d89ba3ee', 'photo-1555939594-58d7cb561ad1'][index], 850)} alt={article.alt} loading="lazy" /></div>
                 <span className="journal-meta">{article.category}<span>{article.readTime}</span></span>
                 <h3>{article.title}</h3>
@@ -588,20 +688,76 @@ function App() {
         />
         )}
 
-        {page === 'contact' && (
-        <section className="contact-cta" id="contact">
-          <div className="contact-image"><img src={imageUrl('photo-1500375592092-40eb2168fd21', 1800)} alt={t.contact.imageAlt} loading="lazy" /></div>
-          <div className="contact-shade" />
-          <div className="contact-content">
-            <p className="eyebrow eyebrow-light">{t.contact.kicker}</p>
-            <h2>{t.contact.titleOne}<br /><em>{t.contact.titleTwo}</em></h2>
-            <p>{t.contact.description}</p>
-            <Link className="button button-light" to="/contact">{t.contact.cta}<Icon name="arrow" size={17} /></Link>
+        {page === 'contact' && !journeyHydrated && (
+          <p className="journey-plan-loading" role="status">{t.inquiry.loadingPlan}</p>
+        )}
+
+        {page === 'contact' && journeyHydrated && !isCompleteJourneyPlan && (
+          <section className="contact-plan-required section-wrap">
+            <p className="eyebrow">{t.inquiry.planRequiredKicker}</p>
+            <h2>{t.inquiry.planRequiredTitle}</h2>
+            <p>{t.inquiry.planRequiredDescription}</p>
+            <Link className="button button-dark" to="/planner">{t.inquiry.planRequiredCta}<Icon name="arrow" size={17} /></Link>
+          </section>
+        )}
+
+        {page === 'contact' && isCompleteJourneyPlan && (
+        <section className="contact-plan-summary section-wrap" aria-labelledby="contact-plan-title">
+          <div className="contact-plan-heading">
+            <div>
+              <p className="eyebrow">{t.inquiry.planSummaryKicker}</p>
+              <h2 id="contact-plan-title">{t.inquiry.planSummaryTitle}</h2>
+            </div>
+            <Link className="text-link" to="/planner" onClick={() => setPlannerStep(0)}>
+              {t.inquiry.editPlan}<Icon name="arrow" size={17} />
+            </Link>
           </div>
+          <div className="contact-plan-summary-grid">
+            <div className="contact-plan-summary-item contact-plan-route">
+              <span>{t.inquiry.plannedRoute}</span>
+              <strong>{(language === 'ja' ? airport.nameJa : airport.name)} → {plannedDestinations.map((destination) => language === 'ja' ? destination.nameJa : destination.name).join(' → ')}</strong>
+            </div>
+            <div className="contact-plan-summary-item">
+              <span>{t.inquiry.travelDates}</span>
+              <strong>{plannerDetails.arrival} – {plannerDetails.departure}</strong>
+            </div>
+            <div className="contact-plan-summary-item">
+              <span>{t.inquiry.travelers}</span>
+              <strong>{plannerDetails.adults} {language === 'ja' ? '大人' : 'adults'} · {plannerDetails.children} {language === 'ja' ? '子ども' : 'children'} · {plannerDetails.infants} {language === 'ja' ? '幼児' : 'infants'}</strong>
+            </div>
+            <div className="contact-plan-summary-item">
+              <span>{t.inquiry.vehicle}</span>
+              <strong>{language === 'ja' ? plannedVehicle.nameJa : plannedVehicle.name}</strong>
+            </div>
+            <div className="contact-plan-summary-item">
+              <span>{t.inquiry.travelStyle}</span>
+              <strong>{plannerDetails.style}</strong>
+            </div>
+            <div className="contact-plan-summary-item">
+              <span>{t.inquiry.totalDistance}</span>
+              <strong>{routeSegments.length ? `${plannedDistance.toFixed(0)} km` : routeError ? t.inquiry.routeUnavailable : t.inquiry.routePending}</strong>
+            </div>
+            <div className="contact-plan-summary-item">
+              <span>{t.inquiry.totalDrivingTime}</span>
+              <strong>{routeSegments.length ? formatJourneyDuration(plannedDrivingMinutes, language) : routeError ? t.inquiry.routeUnavailable : t.inquiry.routePending}</strong>
+            </div>
+          </div>
+          <ol className="contact-plan-stops" aria-label={t.inquiry.stops}>
+            {plannedDestinations.map((destination, index) => (
+              <li key={destination.id}>
+                <span>{String(index + 1).padStart(2, '0')}</span>
+                <strong>{language === 'ja' ? destination.nameJa : destination.name}</strong>
+                {routeSegments[index] && <small>{routeSegments[index].distanceKm.toFixed(0)} km · {formatJourneyDuration(routeSegments[index].durationMinutes, language)}</small>}
+              </li>
+            ))}
+          </ol>
+          {plannerDetails.requirements && (
+            <p className="contact-plan-requirements"><strong>{t.inquiry.requirements}:</strong> {plannerDetails.requirements}</p>
+          )}
         </section>
         )}
 
-        {page === 'contact' && (
+        {page === 'contact' && isCompleteJourneyPlan && (
         <section className="inquiry section-wrap" id="inquiry">
           <div className="inquiry-intro">
             <p className="eyebrow">{t.inquiry.kicker}</p>
@@ -611,19 +767,37 @@ function App() {
               <span><Icon name="pin" size={18} />{t.inquiry.location}</span>
               <span>{t.inquiry.contactPlaceholder}</span>
             </div>
-            {business.whatsappNumber && <a className="text-link" href={`https://wa.me/${business.whatsappNumber}?text=${encodeURIComponent(t.whatsappMessage)}`} target="_blank" rel="noreferrer">{t.inquiry.whatsapp}<Icon name="arrow" size={17} /></a>}
+            {business.whatsappNumber && <a className="button button-dark whatsapp-contact-button" href={`https://wa.me/${business.whatsappNumber}?text=${encodeURIComponent(t.whatsappMessage)}`} target="_blank" rel="noreferrer">{t.inquiry.whatsapp}<Icon name="arrow" size={17} /></a>}
           </div>
           <div className="inquiry-form-wrap">
             {submitted ? (
               <div className="form-success" role="status">
-                <span className="success-mark">✓</span>
+                <span className="success-mark"><Icon name="check" size={23} /></span>
                 <p className="eyebrow">{t.inquiry.successKicker}</p>
                 <h3>{t.inquiry.successTitle}</h3>
                 <p>{t.inquiry.successDescription}</p>
-                <button className="text-link" onClick={() => { setSubmitted(false); setStep(0); }}>{t.inquiry.startAgain}<Icon name="arrow" size={17} /></button>
+                <div className="success-summary">
+                  <p><strong>{t.inquiry.summaryDestinations}</strong>{' '}{selectedJourney.length
+                    ? selectedJourney.map((id) => journeyDestinations.find((item) => item.id === id)).filter(Boolean).map((item) => language === 'ja' ? item.nameJa : item.name).join(' → ')
+                    : form.destinations || t.inquiry.notProvided}</p>
+                  <p><strong>{t.inquiry.summaryDates}</strong>{' '}{form.flexible
+                    ? t.inquiry.flexibleDates
+                    : `${form.arrival || t.inquiry.notProvided} → ${form.departure || t.inquiry.notProvided}`}</p>
+                </div>
+                <button className="text-link" onClick={() => { setSubmitted(false); setSubmissionError(''); setStep(0); }}>{t.inquiry.startAgain}<Icon name="arrow" size={17} /></button>
               </div>
             ) : (
-              <form className="inquiry-form" onSubmit={step < 6 ? nextStep : (event) => { event.preventDefault(); setSubmitted(true); }}>
+              <form className="inquiry-form" onSubmit={step < 6 ? nextStep : submitInquiry}>
+                {submissionError && (
+                  <div className="form-notice form-notice-error" role="alert">
+                    <span className="notice-mark"><Icon name="warning" size={21} /></span>
+                    <div>
+                      <h3>{t.inquiry.errorTitle}</h3>
+                      <p>{t.inquiry.errorDescription}</p>
+                      <p><strong>{t.inquiry.errorDetails}</strong> {submissionError || t.inquiry.errorFallback}</p>
+                    </div>
+                  </div>
+                )}
                 <div className="form-progress">
                   <span>{step === 6 ? t.inquiry.reviewLabel : `${t.inquiry.stepLabel} ${String(step + 1).padStart(2, '0')} / 06`}</span>
                   <span>{step === 6 ? '100%' : `${Math.round(((step + 1) / 6) * 100)}%`}</span>
@@ -633,7 +807,12 @@ function App() {
                 <div className="form-footer">
                   {step > 0 && <button className="form-back" type="button" onClick={() => setStep((current) => current - 1)}>{t.inquiry.back}</button>}
                   <span className="form-error" aria-live="polite">{validationRequested && !validateStep() ? t.inquiry.validation[step] : ''}</span>
-                  <button className="button button-dark" type="submit">{step === 6 ? t.inquiry.submit : t.inquiry.continue}<Icon name="arrow" size={16} /></button>
+                  <button className="button button-dark" type="submit" disabled={isSending}>
+                    {step === 6
+                      ? isSending ? t.inquiry.sending : submissionError ? t.inquiry.tryAgain : t.inquiry.submit
+                      : t.inquiry.continue}
+                    {!isSending && <Icon name="arrow" size={16} />}
+                  </button>
                 </div>
                 <p className="form-disclaimer">{t.inquiry.disclaimer}</p>
               </form>
@@ -713,6 +892,9 @@ function JourneyPlanner({
     title: ja ? 'スリランカの旅を、自分たちで。' : 'Plan your Sri Lanka journey.',
     description: ja ? 'バンダラナイケ国際空港を出発し、地図から訪問地を選び、旅程を組み立てます。' : 'Begin at CMB, choose places on the map and shape a considered route.',
     steps: ja ? ['訪問地を選ぶ', 'ルートを並べる', '旅の詳細', '旅程を確認', '問い合わせ'] : ['Select places', 'Arrange route', 'Travel details', 'Review itinerary', 'Send inquiry'],
+    detailsValidation: ja
+      ? '有効な到着日・出発日、大人1名以上、子どもと幼児の人数（0～30名）、車両、旅のスタイルを選択してください。'
+      : 'Enter valid travel dates, at least one adult, child and infant counts from 0 to 30, a vehicle, and a travel style.',
   };
 
   const updateDetail = (key, value) => setDetails((current) => ({ ...current, [key]: value }));
@@ -772,9 +954,9 @@ function JourneyPlanner({
   const formatDate = (date) => date
     ? date.toLocaleDateString(ja ? 'ja-JP' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' })
     : ja ? '日程未定' : 'Dates flexible';
-  const isDetailsValid = details.arrival && details.departure && details.departure >= details.arrival
-    && Number(details.adults) > 0 && details.vehicle;
+  const isDetailsValid = hasValidJourneyDetails(details);
   const selectedCount = selected.length;
+  const isPlanValid = selectedCount > 0 && isDetailsValid;
 
   const shareJourney = async () => {
     const text = ja
@@ -806,6 +988,7 @@ function JourneyPlanner({
             key={label}
             className={index === step ? 'is-active' : index < step ? 'is-complete' : ''}
             aria-current={index === step ? 'step' : undefined}
+            disabled={index > step}
             onClick={() => setStep(index)}
           >
             <span>{String(index + 1).padStart(2, '0')}</span>{label}
@@ -920,16 +1103,17 @@ function JourneyPlanner({
             <div className="planner-step">
               <p className="eyebrow">{ja ? 'ステップ 03 · 詳細' : 'STEP 03 · DETAILS'}</p>
               <h3>{ja ? '旅の条件を選ぶ' : 'Choose travel details.'}</h3>
+              {!isDetailsValid && <p className="planner-validation" role="alert">{copyText.detailsValidation}</p>}
               <div className="planner-form-grid">
-                <label>{ja ? '到着予定日' : 'Arrival date'}<input type="date" value={details.arrival} onChange={(event) => updateDetail('arrival', event.target.value)} /></label>
-                <label>{ja ? '出発予定日' : 'Departure date'}<input type="date" min={details.arrival || undefined} value={details.departure} onChange={(event) => updateDetail('departure', event.target.value)} /></label>
-                <label>{ja ? '大人' : 'Adults'}<input type="number" min="1" value={details.adults} onChange={(event) => updateDetail('adults', event.target.value)} /></label>
-                <label>{ja ? '子供' : 'Children'}<input type="number" min="0" value={details.children} onChange={(event) => updateDetail('children', event.target.value)} /></label>
-                <label>{ja ? '幼児' : 'Infants'}<input type="number" min="0" value={details.infants} onChange={(event) => updateDetail('infants', event.target.value)} /></label>
-                <label>{ja ? '旅のスタイル' : 'Travel style'}<select value={details.style} onChange={(event) => updateDetail('style', event.target.value)}><option value="">—</option><option>{ja ? 'ゆったり' : 'Relaxed'}</option><option>{ja ? 'バランスよく' : 'Balanced'}</option><option>{ja ? 'アクティブ' : 'Active'}</option></select></label>
+                <label>{ja ? '到着予定日 *' : 'Arrival date *'}<input type="date" required value={details.arrival} onChange={(event) => updateDetail('arrival', event.target.value)} /></label>
+                <label>{ja ? '出発予定日 *' : 'Departure date *'}<input type="date" min={details.arrival || undefined} required value={details.departure} onChange={(event) => updateDetail('departure', event.target.value)} /></label>
+                <label>{ja ? '大人 *' : 'Adults *'}<input type="number" min="1" max="30" step="1" required value={details.adults} onChange={(event) => updateDetail('adults', event.target.value)} /></label>
+                <label>{ja ? '子供 *' : 'Children *'}<input type="number" min="0" max="30" step="1" required value={details.children} onChange={(event) => updateDetail('children', event.target.value)} /></label>
+                <label>{ja ? '幼児 *' : 'Infants *'}<input type="number" min="0" max="30" step="1" required value={details.infants} onChange={(event) => updateDetail('infants', event.target.value)} /></label>
+                <label>{ja ? '旅のスタイル *' : 'Travel style *'}<select required value={details.style} onChange={(event) => updateDetail('style', event.target.value)}><option value="">—</option><option>{ja ? 'ゆったり' : 'Relaxed'}</option><option>{ja ? 'バランスよく' : 'Balanced'}</option><option>{ja ? 'アクティブ' : 'Active'}</option></select></label>
               </div>
               <div className="vehicle-selector">
-                <p>{ja ? '希望の車種' : 'Preferred vehicle'}</p>
+                <p>{ja ? '希望の車種 *' : 'Preferred vehicle *'}</p>
                 {vehicles.map((vehicle) => (
                   <button type="button" key={vehicle.id} className={details.vehicle === vehicle.id ? 'is-selected' : ''} onClick={() => updateDetail('vehicle', vehicle.id)}>
                     <strong>{ja ? vehicle.nameJa : vehicle.name}</strong>
@@ -950,7 +1134,7 @@ function JourneyPlanner({
               <p className="eyebrow">{ja ? 'ステップ 04 · レビュー' : 'STEP 04 · REVIEW'}</p>
               <h3>{ja ? 'おすすめの日別旅程' : 'Your suggested itinerary.'}</h3>
               {selected.length > travelDays && <div className="feasibility-warning">{ja ? '訪問地が多い可能予定です。日程を延ばすか、一部の訪問地を減ることをおすすめします。' : 'This route has more destinations than travel days. Consider adding days or removing places.'}</div>}
-              {!isDetailsValid && <p className="planner-validation">{ja ? '日程と希望車種を選択してください。' : 'Choose valid dates and a preferred vehicle.'}</p>}
+              {!isDetailsValid && <p className="planner-validation" role="alert">{copyText.detailsValidation}</p>}
               <div className="journey-itinerary">
                 {itinerary.map((day) => (
                   <article key={day.dayIndex}>
@@ -985,7 +1169,9 @@ function JourneyPlanner({
                 <p><strong>{ja ? '日程' : 'Dates'}:</strong> {details.arrival || '—'} → {details.departure || '—'}</p>
                 <p><strong>{ja ? '人数' : 'Travellers'}:</strong> {details.adults} {ja ? '大人' : 'adults'}, {details.children} {ja ? '子供' : 'children'}, {details.infants} {ja ? '幼児' : 'infants'}</p>
               </div>
-              <Link className="button button-dark" to="/contact">{ja ? 'お問い合わせフォームへ' : 'Continue to inquiry form'}<span aria-hidden="true">→</span></Link>
+              {isPlanValid
+                ? <Link className="button button-dark" to="/contact">{ja ? 'お問い合わせフォームへ' : 'Continue to inquiry form'}<span aria-hidden="true">→</span></Link>
+                : <button type="button" className="button button-dark" disabled>{ja ? 'お問い合わせフォームへ' : 'Continue to inquiry form'}<span aria-hidden="true">→</span></button>}
             </div>
           )}
 
@@ -1004,11 +1190,11 @@ function JourneyPlanner({
 
           {step < 4 && (
             <div className="planner-persistent-action">
-              {step > 0 && <button type="button" className="planner-back-button" onClick={() => setStep(step - 1)}>{ja ? '戻る' : 'Back'}</button>}
+              {step > 0 && <button type="button" className="planner-back-button" onClick={() => setStep(step - 1)}><span aria-hidden="true">←</span>{ja ? '戻る' : 'Back'}</button>}
               <button
                 type="button"
                 className="button button-dark"
-                disabled={(step === 0 || step === 1) && selected.length === 0}
+                disabled={selected.length === 0 || ((step === 2 || step === 3) && !isDetailsValid)}
                 onClick={() => setStep(Math.min(step + 1, 4))}
               >
                 {step === 3 ? (ja ? 'お問い合わせへ' : 'Continue to inquiry') : (ja ? '次へ' : 'Next')}
@@ -1059,18 +1245,21 @@ function LanguageSwitch({ language, onChange }) {
   );
 }
 
-function InquiryStep({ step, form, t, updateForm, toggleInterest }) {
-  const Field = ({ label, name, type = 'text', required = false, ...props }) => (
+function InquiryField({ form, label, name, type = 'text', required = false, updateForm, ...props }) {
+  return (
     <label className="form-field">{label}{required && <span className="required-mark"> *</span>}
       <input type={type} value={form[name]} onChange={(event) => updateForm(name, event.target.value)} required={required} {...props} />
     </label>
   );
-  if (step === 0) return <div className="step-content"><p className="eyebrow">{t.inquiry.steps[0].kicker}</p><h3>{t.inquiry.steps[0].title}</h3><div className="form-grid"><Field label={t.inquiry.fields.name} name="name" required autoComplete="name" /><Field label={t.inquiry.fields.email} name="email" type="email" required autoComplete="email" /><Field label={t.inquiry.fields.country} name="country" autoComplete="country-name" /><label className="form-field">{t.inquiry.fields.language}<select value={form.language} onChange={(event) => updateForm('language', event.target.value)}><option value="en">{t.languages.en}</option><option value="ja">{t.languages.ja}</option></select></label></div></div>;
-  if (step === 1) return <div className="step-content"><p className="eyebrow">{t.inquiry.steps[1].kicker}</p><h3>{t.inquiry.steps[1].title}</h3><div className="form-grid"><Field label={t.inquiry.fields.arrival} name="arrival" type="date" disabled={form.flexible} /><Field label={t.inquiry.fields.departure} name="departure" type="date" min={form.arrival || undefined} disabled={form.flexible} /></div><label className="check-option"><input type="checkbox" checked={form.flexible} onChange={(event) => updateForm('flexible', event.target.checked)} /><span>{t.inquiry.fields.flexible}</span></label></div>;
-  if (step === 2) return <div className="step-content"><p className="eyebrow">{t.inquiry.steps[2].kicker}</p><h3>{t.inquiry.steps[2].title}</h3><div className="form-grid form-grid-narrow"><Field label={t.inquiry.fields.adults} name="adults" type="number" min="1" max="30" required /><Field label={t.inquiry.fields.children} name="children" type="number" min="0" max="30" /></div></div>;
+}
+
+function InquiryStep({ step, form, t, updateForm, toggleInterest }) {
+  if (step === 0) return <div className="step-content"><p className="eyebrow">{t.inquiry.steps[0].kicker}</p><h3>{t.inquiry.steps[0].title}</h3><div className="form-grid"><InquiryField form={form} updateForm={updateForm} label={t.inquiry.fields.name} name="name" required autoComplete="name" /><InquiryField form={form} updateForm={updateForm} label={t.inquiry.fields.email} name="email" type="email" required autoComplete="email" /><InquiryField form={form} updateForm={updateForm} label={t.inquiry.fields.phone} name="phone" type="tel" autoComplete="tel" /><InquiryField form={form} updateForm={updateForm} label={t.inquiry.fields.nationality} name="nationality" autoComplete="country-name" /><InquiryField form={form} updateForm={updateForm} label={t.inquiry.fields.country} name="country" autoComplete="country-name" /><label className="form-field">{t.inquiry.fields.language}<select value={form.language} onChange={(event) => updateForm('language', event.target.value)}><option value="en">{t.languages.en}</option><option value="ja">{t.languages.ja}</option></select></label></div></div>;
+  if (step === 1) return <div className="step-content"><p className="eyebrow">{t.inquiry.steps[1].kicker}</p><h3>{t.inquiry.steps[1].title}</h3><div className="form-grid"><InquiryField form={form} updateForm={updateForm} label={t.inquiry.fields.arrival} name="arrival" type="date" disabled={form.flexible} /><InquiryField form={form} updateForm={updateForm} label={t.inquiry.fields.departure} name="departure" type="date" min={form.arrival || undefined} disabled={form.flexible} /></div><label className="check-option"><input type="checkbox" checked={form.flexible} onChange={(event) => updateForm('flexible', event.target.checked)} /><span>{t.inquiry.fields.flexible}</span></label></div>;
+  if (step === 2) return <div className="step-content"><p className="eyebrow">{t.inquiry.steps[2].kicker}</p><h3>{t.inquiry.steps[2].title}</h3><div className="form-grid form-grid-narrow"><InquiryField form={form} updateForm={updateForm} label={t.inquiry.fields.adults} name="adults" type="number" min="1" max="30" required /><InquiryField form={form} updateForm={updateForm} label={t.inquiry.fields.children} name="children" type="number" min="0" max="30" required /></div></div>;
   if (step === 3) return <div className="step-content"><p className="eyebrow">{t.inquiry.steps[3].kicker}</p><h3>{t.inquiry.steps[3].title}</h3><div className="choice-grid">{t.inquiry.interests.map((interest) => <button type="button" className={`choice-chip ${form.interests.includes(interest) ? 'is-selected' : ''}`} key={interest} onClick={() => toggleInterest(interest)} aria-pressed={form.interests.includes(interest)}>{interest}</button>)}</div></div>;
   if (step === 4) return <div className="step-content"><p className="eyebrow">{t.inquiry.steps[4].kicker}</p><h3>{t.inquiry.steps[4].title}</h3><div className="choice-grid choice-grid-single">{t.inquiry.styles.map((style) => <label className={`radio-card ${form.style === style ? 'is-selected' : ''}`} key={style}><input type="radio" name="style" value={style} checked={form.style === style} onChange={() => updateForm('style', style)} /><span>{style}</span><span className="radio-dot" /></label>)}</div></div>;
-  return <div className="step-content"><p className="eyebrow">{t.inquiry.steps[5].kicker}</p><h3>{t.inquiry.steps[5].title}</h3><div className="form-grid"><label className="form-field form-field-wide">{t.inquiry.fields.destinations}<textarea rows="2" value={form.destinations} onChange={(event) => updateForm('destinations', event.target.value)} /></label><label className="form-field">{t.inquiry.fields.accommodation}<select value={form.accommodation} onChange={(event) => updateForm('accommodation', event.target.value)}><option value="">{t.inquiry.fields.select}</option>{t.inquiry.accommodationOptions.map((option) => <option value={option} key={option}>{option}</option>)}</select></label><Field label={t.inquiry.fields.budget} name="budget" /><label className="form-field form-field-wide">{t.inquiry.fields.message}<textarea rows="3" value={form.message} onChange={(event) => updateForm('message', event.target.value)} /></label></div></div>;
+  return <div className="step-content"><p className="eyebrow">{t.inquiry.steps[5].kicker}</p><h3>{t.inquiry.steps[5].title}</h3><div className="form-grid"><label className="form-field form-field-wide">{t.inquiry.fields.destinations}<textarea rows="2" value={form.destinations} onChange={(event) => updateForm('destinations', event.target.value)} /></label><label className="form-field">{t.inquiry.fields.accommodation}<select value={form.accommodation} onChange={(event) => updateForm('accommodation', event.target.value)}><option value="">{t.inquiry.fields.select}</option>{t.inquiry.accommodationOptions.map((option) => <option value={option} key={option}>{option}</option>)}</select></label><InquiryField form={form} updateForm={updateForm} label={t.inquiry.fields.budget} name="budget" /><label className="form-field form-field-wide">{t.inquiry.fields.message}<textarea rows="3" value={form.message} onChange={(event) => updateForm('message', event.target.value)} /></label></div></div>;
 }
 
 function ReviewStep({ form, t }) {
@@ -1098,7 +1287,7 @@ function TourDialog({ tour, copy: t, onClose }) {
       <section className="tour-dialog" role="dialog" aria-modal="true" aria-labelledby="tour-dialog-title" onClick={(event) => event.stopPropagation()}>
         <button className="dialog-close" onClick={onClose} aria-label={t.close}><Icon name="close" size={23} /></button>
         <div className="dialog-hero"><img src={imageUrl(tour.image, 1400)} alt={details.alt} /><span>{details.duration}</span></div>
-        <div className="dialog-content"><p className="eyebrow">{t.tours.dialogKicker}</p><h2 id="tour-dialog-title">{details.title}</h2><p>{details.description}</p><h3>{t.tours.itineraryTitle}</h3><ol className="itinerary-list">{details.itinerary.map((day, index) => <li key={day.title}><span>DAY {String(index + 1).padStart(2, '0')}</span><div><h4>{day.title}</h4><p>{day.description}</p></div></li>)}</ol><p className="dialog-note">{t.tours.dialogNote}</p><Link className="button button-dark" to="/contact" onClick={onClose}>{t.tours.requestQuote}<Icon name="arrow" size={16} /></Link></div>
+        <div className="dialog-content"><p className="eyebrow">{t.tours.dialogKicker}</p><h2 id="tour-dialog-title">{details.title}</h2><p>{details.description}</p><h3>{t.tours.itineraryTitle}</h3><ol className="itinerary-list">{details.itinerary.map((day, index) => <li key={day.title}><span>DAY {String(index + 1).padStart(2, '0')}</span><div><h4>{day.title}</h4><p>{day.description}</p></div></li>)}</ol><p className="dialog-note">{t.tours.dialogNote}</p><Link className="button button-dark" to="/planner" onClick={onClose}>{t.tours.requestQuote}<Icon name="arrow" size={16} /></Link></div>
       </section>
     </div>
   );
